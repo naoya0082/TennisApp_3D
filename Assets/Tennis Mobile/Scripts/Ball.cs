@@ -79,7 +79,9 @@ public class Ball : MonoBehaviour {
 
 		groundBounceCount++;
 		Vector3 pos = transform.position;
-		bool inBounds = pos.x > -4.95f && pos.x < 4.95f && pos.z > -3.35f && pos.z < 3.75f;
+		//Court bounds derived from the scene's CourtTrigger out-of-bounds volumes:
+		//x sidelines past ±~6.4, z back walls past 11.18 (player side) and -7.50 (opp side).
+		bool inBounds = pos.x > -4.95f && pos.x < 4.95f && pos.z > -7.50f && pos.z < 11.18f;
 		Debug.Log($"[Ball] bounce#{groundBounceCount} pos={pos} inBounds={inBounds} playerHit={playerHit}");
 
 		if(groundBounceCount == 1){
