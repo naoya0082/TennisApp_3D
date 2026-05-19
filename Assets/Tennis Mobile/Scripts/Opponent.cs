@@ -156,24 +156,34 @@ public class Opponent : MonoBehaviour {
 	public void HitBall(bool noFlame, Transform spawnPosition){
 		randomPitch.Set();
 		hitAudio.Play();
-		
+
 		Vector3 random = new Vector3(Random.Range(-moveRange, moveRange), 0, player.position.z);
-			
+
 		Rigidbody rb = ball.GetComponent<Rigidbody>();
 		Ball ballScript = ball.GetComponent<Ball>();
-		
+
 		if(ballScript.flames.activeSelf && !noFlame)
 			return;
-			
+
 		ballScript.SetLastHit(false);
-		
-		Vector3 direction = (random - transform.position).normalized;
-		
+
 		player.GetComponent<Player>().SetTarget(random);
-		
+
 		ball.position = spawnPosition == null ? servePoint.position : spawnPosition.position;
-		
-		rb.velocity = direction * force + Vector3.up * upForce;
+
+		//Aim so the ball lands at `random` (target on ground). Fixed-velocity hits were overshooting
+		//the player's baseline because they ignored the distance to the target.
+		Vector3 startPos = ball.position;
+		Vector3 horizDelta = new Vector3(random.x - startPos.x, 0f, random.z - startPos.z);
+		float horizDist = horizDelta.magnitude;
+		float g = Mathf.Abs(Physics.gravity.y);
+		if(g < 0.0001f) g = 9.81f;
+		float vy = upForce;
+		float flightTime = (vy + Mathf.Sqrt(vy * vy + 2f * g * Mathf.Max(0f, startPos.y))) / g;
+		float horizSpeed = horizDist / Mathf.Max(0.0001f, flightTime);
+		Vector3 horizDir = horizDelta.sqrMagnitude > 0.0001f ? horizDelta.normalized : Vector3.forward;
+
+		rb.velocity = horizDir * horizSpeed + Vector3.up * vy;
 	}
 	
 	//make sure we don't hit twice at the same time
