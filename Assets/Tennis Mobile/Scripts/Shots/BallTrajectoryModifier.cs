@@ -11,12 +11,12 @@ namespace TennisApp.Shots {
         Vector3 netPivot;
         float elapsed;
         bool bounced;
-        bool dropApplied;
         bool hammerApplied;
         float sideCurve;
+        float dropTargetDir;
 
-        const float DROP_DELAY = 0.35f;
-        const float DROP_VY = -2f;
+        const float DROP_EXTRA_GRAVITY = 14f;
+        const float DROP_NET_MARGIN = 0.4f;
         const float BOOMERANG_OMEGA_DEG = 220f;
 
         void Awake() {
@@ -30,9 +30,10 @@ namespace TennisApp.Shots {
             netPivot = pivot;
             elapsed = 0f;
             bounced = false;
-            dropApplied = false;
             hammerApplied = false;
             sideCurve = ShotDatabase.Get(type).sideCurve;
+            dropTargetDir = Mathf.Sign(target.z - pivot.z);
+            if (Mathf.Approximately(dropTargetDir, 0f)) dropTargetDir = 1f;
             enabled = (type != ShotType.Normal);
         }
 
@@ -94,15 +95,14 @@ namespace TennisApp.Shots {
                     if (bounced || elapsed > 1.5f) Deactivate();
                     break;
 
-                case ShotType.DropShot:
-                    if (!dropApplied && elapsed >= DROP_DELAY) {
-                        Vector3 v = rb.velocity;
-                        v.y = Mathf.Min(v.y, DROP_VY);
-                        rb.velocity = v;
-                        dropApplied = true;
+                case ShotType.DropShot: {
+                    float netOffset = (transform.position.z - netPivot.z) * dropTargetDir;
+                    if (netOffset > DROP_NET_MARGIN) {
+                        rb.AddForce(Vector3.down * DROP_EXTRA_GRAVITY, ForceMode.Acceleration);
                     }
                     if (bounced) Deactivate();
                     break;
+                }
 
                 default:
                     Deactivate();

@@ -58,8 +58,8 @@ namespace TennisApp.Shots {
                     };
                 case ShotType.DropShot:
                     return new ShotParams {
-                        forceMul = 0.55f,
-                        upForceMul = 0.0f,
+                        forceMul = 0.75f,
+                        upForceMul = 0.85f,
                         sideCurve = 0f,
                         shakeDur = 0.10f,
                         shakeAmp = 0.4f,
