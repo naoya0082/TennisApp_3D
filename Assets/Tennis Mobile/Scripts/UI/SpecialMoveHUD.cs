@@ -13,6 +13,13 @@ namespace TennisApp.UI {
 
         Coroutine bannerCo;
 
+        static Font LoadBuiltinFont() {
+            //Unity renamed the built-in font from "Arial.ttf" (≤2021) to "LegacyRuntime.ttf" (2022+).
+            Font f = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            if (f == null) f = LoadBuiltinFont();
+            return f;
+        }
+
         void Awake() {
             BuildUI();
             DontDestroyOnLoad(gameObject);
@@ -66,7 +73,7 @@ namespace TennisApp.UI {
             trt.offsetMax = Vector2.zero;
 
             bannerText = txt.AddComponent<Text>();
-            bannerText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            bannerText.font = LoadBuiltinFont();
             bannerText.alignment = TextAnchor.MiddleCenter;
             bannerText.fontSize = 96;
             bannerText.fontStyle = FontStyle.Bold;
@@ -101,7 +108,7 @@ namespace TennisApp.UI {
             rtrt.offsetMax = Vector2.zero;
 
             readyText = rtxt.AddComponent<Text>();
-            readyText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            readyText.font = LoadBuiltinFont();
             readyText.alignment = TextAnchor.MiddleCenter;
             readyText.fontSize = 54;
             readyText.fontStyle = FontStyle.Bold;
