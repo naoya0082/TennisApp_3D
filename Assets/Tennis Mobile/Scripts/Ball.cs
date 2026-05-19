@@ -25,6 +25,9 @@ public class Ball : MonoBehaviour {
 
 	BallTrajectoryModifier trajectoryMod;
 
+	int groundBounceCount;
+	bool pointResolved;
+
     void Start(){
 		flames.SetActive(false);
 		GameObject playerObj = GameObject.FindGameObjectWithTag("Player");
@@ -66,7 +69,16 @@ public class Ball : MonoBehaviour {
 		}
 
 		if(inactive) return;
-		
+
+		if(!pointResolved){
+			groundBounceCount++;
+			if(groundBounceCount >= 2){
+				pointResolved = true;
+				ResolveDoubleBounce();
+				return;
+			}
+		}
+
 		if  ((playerHit && transform.position.z > 3.75f) ||
 			(playerHit && transform.position.z < -3.35f) ||
 			(playerHit && transform.position.x < -4.95f) ||
@@ -78,10 +90,21 @@ public class Ball : MonoBehaviour {
 
 		//Instantiate(ballEffect, transform.position - Vector3.up * offset, ballEffect.transform.rotation);
 	}
+
+	//two-bounce rule: whichever side the ball bounced twice on, that side loses the point.
+	void ResolveDoubleBounce(){
+		GameManager mgr = GameObject.FindObjectOfType<GameManager>();
+		if(mgr == null) return;
+
+		bool onOpponentSide = transform.position.z > 0f;
+		playerHit = onOpponentSide;
+		mgr.CourtTriggered(false);
+	}
 	
 	//set the last hit to player/opponent (to remember who hit the ball when the ball is out)
 	public void SetLastHit(bool player){
 		this.playerHit = player;
+		groundBounceCount = 0;
 	}
 	
 	//retrieve the last hit info
