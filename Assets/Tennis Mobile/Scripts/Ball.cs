@@ -1,6 +1,7 @@
 ﻿using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using TennisApp.Shots;
 
 public class Ball : MonoBehaviour {
 	
@@ -21,7 +22,9 @@ public class Ball : MonoBehaviour {
 	public Player player;
 
 	bool playerHit;
-	
+
+	BallTrajectoryModifier trajectoryMod;
+
     void Start(){
 		flames.SetActive(false);
 		GameObject playerObj = GameObject.FindGameObjectWithTag("Player");
@@ -29,6 +32,11 @@ public class Ball : MonoBehaviour {
         {
 			player = playerObj.GetComponent<Player>();
         }
+
+		trajectoryMod = GetComponent<BallTrajectoryModifier>();
+		if(trajectoryMod == null){
+			trajectoryMod = gameObject.AddComponent<BallTrajectoryModifier>();
+		}
     }
 
     void Update(){
@@ -48,13 +56,15 @@ public class Ball : MonoBehaviour {
 		if (!other.gameObject.CompareTag("Ground"))
 			return;
 
+		if(trajectoryMod != null) trajectoryMod.NotifyGroundHit();
+
 		if (flames.activeSelf){
 			Instantiate(brokenFloor, transform.position - Vector3.up * offset * 4, brokenFloor.transform.rotation);
-			
+
 			GameObject.FindObjectOfType<GameManager>().FireBall();
 			Destroy(gameObject);
 		}
-		
+
 		if(inactive) return;
 		
 		if  ((playerHit && transform.position.z > 3.75f) ||
@@ -94,5 +104,22 @@ public class Ball : MonoBehaviour {
 		GetComponent<Renderer>().material = flameMat;
 		circle.gameObject.SetActive(false);
 		anim.SetTrigger("Grow");
+	}
+
+	//apply a special-move trail color and start the trajectory modifier
+	public void ApplySpecial(ShotType type, Vector3 targetPos){
+		if(type == ShotType.Normal) return;
+
+		ShotParams sp = ShotDatabase.Get(type);
+
+		Renderer r = GetComponent<Renderer>();
+		if(r != null){
+			r.material.color = sp.trailColor;
+		}
+
+		if(trajectoryMod != null){
+			Vector3 netPivot = new Vector3(0f, transform.position.y, 0f);
+			trajectoryMod.Activate(type, targetPos, netPivot);
+		}
 	}
 }

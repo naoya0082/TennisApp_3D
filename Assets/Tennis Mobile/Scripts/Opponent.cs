@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using UnityEngine.UI;
 using UnityEngine;
+using TennisApp.Shots;
 
 public class Opponent : MonoBehaviour {
 	
@@ -119,13 +120,21 @@ public class Opponent : MonoBehaviour {
 		//shoot the ball on trigger enter (when ball enters the opponent box)
 		if(!other.gameObject.CompareTag("Ball") || other.gameObject.GetComponent<Ball>().inactive || justHit)
 			return;
-		
+
+		BallTrajectoryModifier mod = other.gameObject.GetComponent<BallTrajectoryModifier>();
+		if(mod != null && mod.enabled && mod.currentType == ShotType.Hammer){
+			if(Random.value < 0.2f){
+				anim.SetTrigger("Hit right");
+				return;
+			}
+		}
+
 		float xDistance = Mathf.Abs(transform.position.x - other.gameObject.transform.position.x);
-		
+
 		if(xDistance > 1.3f){
 			if(Random.Range(0, 2) == 0)
 				anim.SetTrigger("Hit right");
-			
+
 			return;
 		}
 		

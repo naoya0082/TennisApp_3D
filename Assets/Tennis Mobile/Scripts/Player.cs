@@ -2,6 +2,9 @@
 using System.Collections.Generic;
 using UnityEngine.UI;
 using UnityEngine;
+using TennisApp.Shots;
+using TennisApp.Effects;
+using TennisApp.UI;
 
 public class Player : MonoBehaviour {
 	
@@ -99,7 +102,11 @@ public class Player : MonoBehaviour {
 	bool shoot = true;
 
 	public float defUpForce;
-	
+
+	const float TENSION_PER_HIT = 0.20f;
+	float tension;
+	GestureRecognizer recognizer = new GestureRecognizer();
+	SpecialMoveHUD hud;
 
 	GameManager manager;
 	
@@ -107,6 +114,10 @@ public class Player : MonoBehaviour {
 		//initialize the manager, game panel, range, power bar and particles
 		manager = GameObject.FindObjectOfType<GameManager>();
 		defUpForce = this.upForce;
+
+		hud = SpecialMoveHUD.GetOrCreate();
+		tension = 0f;
+		hud.SetReady(false);
 
 		gamePanel.SetActive(false);
 		
@@ -249,27 +260,32 @@ public class Player : MonoBehaviour {
 		
 		Vector3 currentPos = Input.mousePosition;
 		
-		if(Input.GetMouseButtonDown(0) && shoot){	
+		if(Input.GetMouseButtonDown(0) && shoot){
 			canShoot = true;
-			
-			if(showBar){				
+
+			if(showBar){
 				lastFillAmount = indicatorFill.fillAmount;
 			}
 			else{
 				lastFillAmount = -1;
 			}
-			
+
 			startPos = currentPos;
 			startTime = Time.time;
-			
+
+			recognizer.Reset();
+			recognizer.Sample(new Vector2(currentPos.x, currentPos.y), Time.time);
+
 			if(ball != null){
 				startVelocity = ball.GetComponent<Rigidbody>().velocity;
-			
+
 				ball.GetComponent<Rigidbody>().isKinematic = true;
 			}
 		}
 		else if(Input.GetMouseButton(0) && canShoot){
-			
+
+			recognizer.Sample(new Vector2(currentPos.x, currentPos.y), Time.time);
+
 			if(Time.time - startTime > maxDragTime){
 				ResetShot();
 			}
@@ -304,103 +320,142 @@ public class Player : MonoBehaviour {
 	
 	//hit the ball
 	void Hit(Vector3 currentPos){
-		if(lastFillAmount < 0){
+		bool isServe = lastFillAmount >= 0;
+
+		ShotType resolved = ShotType.Normal;
+		if(tension >= 1f){
+			resolved = recognizer.Resolve(isServe, dragDistance);
+			ShotParams check = ShotDatabase.Get(resolved);
+			if((isServe && check.isRallyOnly) || (!isServe && check.isServeOnly)){
+				resolved = ShotType.Normal;
+			}
+		}
+		ShotParams sp = ShotDatabase.Get(resolved);
+		bool isSpecial = resolved != ShotType.Normal;
+
+		if(isSpecial){
+			tension = 0f;
+			hud.SetReady(false);
+			hud.Show(sp.displayName, sp.trailColor);
+		}
+
+		if(!isServe){
 			anim.SetTrigger("Hit right");
-			
+
 			randomPitch.Set();
 			hitAudio.Play();
 		}
 		else{
 			manager.Serve();
 			cameraMovement.Zoom(false);
-				
+
 			showBar = false;
 		}
-		
+
 		int max = 2 + PlayerPrefs.GetInt("Bonus max");
-		
+
 		//for the last diamond in the bonus level, break the player racket
 		if(manager.bonus && manager.bonusDiamonds >= max){
 			racket.gameObject.SetActive(false);
 			Instantiate(brokenRacket, racket.position, racket.rotation);
 		}
-		
+
 		//initialize the camera movement and score label
 		if(!cameraMovement.enabled){
 			cameraMovement.enabled = true;
-			
+
 			startPanel.SetTrigger("Hide");
 			gamePanel.SetActive(true);
-			
+
 			if(scoreTexts != null){
 				scoreTexts.SetActive(true);
 				matchLabel.SetActive(false);
 			}
 		}
-		
+
 		//use the swipe to check the ball direction
 		float difference = currentPos.x - startPos.x;
 		float xPos = swipeSensitivity * -difference;
 		xPos = Mathf.Clamp(xPos, -moveRange, moveRange);
-		
+
 		Vector3 random = new Vector3(xPos, 0, opponent.position.z);
-		
+
 		Rigidbody rb = ball.GetComponent<Rigidbody>();
 		Ball ballScript = ball.GetComponent<Ball>();
-			
+
 		ballScript.SetLastHit(true);
-		
+
 		Vector3 direction = (random - transform.position).normalized;
-			
+
 		opponent.GetComponent<Opponent>().SetTarget(random);
-		
+
 		arrowHolder.LookAt(random);
 		playerArrow.SetTrigger("Show");
-		
+
+		float effForce = force * sp.forceMul;
+		float effUp = upForce * sp.upForceMul;
+
 		//check if this is the serve, or if we're just hitting the ball during the game and set the ball velocity
-		if(lastFillAmount < 0){
-			rb.velocity = direction * force + Vector3.up * upForce;
+		if(!isServe){
+			rb.velocity = direction * effForce + Vector3.up * effUp;
+
+			if(isSpecial){
+				ballScript.ApplySpecial(resolved, random);
+				StartCoroutine(HitStop.Run(sp.hitStopSec));
+			}
+
+			tension = Mathf.Min(1f, tension + TENSION_PER_HIT);
+			hud.SetReady(tension >= 1f);
 		}
-		else{			
-			StartCoroutine(ServeAnim(rb, direction, lastFillAmount > 0.8f));
-			
+		else{
+			StartCoroutine(ServeAnim(rb, direction, lastFillAmount > 0.8f, resolved, random));
+
 			canShoot = false;
 			StartCoroutine(DisableShooting());
-			
+
 			return;
 		}
-				
+
 		rb.isKinematic = false;
-			
+
 		canShoot = false;
-			
-		StartCoroutine(cameraMovement.Shake(0.12f, 0.5f));
-			
+
+		StartCoroutine(cameraMovement.Shake(sp.shakeDur, sp.shakeAmp));
+
 		StartCoroutine(DisableShooting());
 	}
 	
 	//serve animation showing the popup text and screenshake
-	IEnumerator ServeAnim(Rigidbody rb, Vector3 direction, bool powerShot){			
-		anim.SetTrigger(powerShot ? "Power serve" : "Serve");
-		
+	IEnumerator ServeAnim(Rigidbody rb, Vector3 direction, bool powerShot, ShotType serveType, Vector3 target){
+		anim.SetTrigger(powerShot || serveType != ShotType.Normal ? "Power serve" : "Serve");
+
 		yield return new WaitForSeconds(0.28f);
-		
+
+		ShotParams sp = ShotDatabase.Get(serveType);
+		bool isSpecial = serveType != ShotType.Normal;
+
 		float barForce = force * 0.8f + (force * lastFillAmount * 0.3f);
-		rb.velocity = direction * barForce + Vector3.up * upForce;
-		
+		rb.velocity = direction * barForce * sp.forceMul + Vector3.up * upForce * sp.upForceMul;
+
+		Ball ballScript = rb.GetComponent<Ball>();
+		if(isSpecial && ballScript != null){
+			ballScript.ApplySpecial(serveType, target);
+			StartCoroutine(HitStop.Run(sp.hitStopSec));
+		}
+
 		encouragingTexts.ShowText(lastFillAmount);
-		
+
 		if(lastFillAmount > 0.95f && !manager.bonus){
 			diamondEffect.SetTrigger("Play");
 			PlayerPrefs.SetInt("Diamonds", PlayerPrefs.GetInt("Diamonds") + 1);
 		}
-		
+
 		randomPitch.Set();
 		hitAudio.Play();
-		
+
 		rb.isKinematic = false;
-			
-		StartCoroutine(cameraMovement.Shake(0.12f, 0.5f));
+
+		StartCoroutine(cameraMovement.Shake(sp.shakeDur, sp.shakeAmp));
 	}
 	
 	//stop shooting for .7 seconds
