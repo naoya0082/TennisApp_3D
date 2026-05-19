@@ -167,6 +167,7 @@ public class GameManager : MonoBehaviour {
 	public void CourtTriggered(bool net){
 		if(ballScript == null) return;
 		bool playerHit = ballScript.GetLastHit();
+		Debug.Log($"[CT] net={net} firstIn={ballScript.FirstBounceInBounds()} playerHit={playerHit} pos={ballScript.transform.position}");
 
 		if(net){
 			if(playerHit) LosePoint();

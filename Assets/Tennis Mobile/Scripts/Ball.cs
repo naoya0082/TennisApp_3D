@@ -74,6 +74,7 @@ public class Ball : MonoBehaviour {
 		groundBounceCount++;
 		Vector3 pos = transform.position;
 		bool inBounds = pos.x > -4.95f && pos.x < 4.95f && pos.z > -3.35f && pos.z < 3.75f;
+		Debug.Log($"[Ball] bounce#{groundBounceCount} pos={pos} inBounds={inBounds} playerHit={playerHit}");
 
 		if(groundBounceCount == 1){
 			firstBounceInBounds = inBounds;
