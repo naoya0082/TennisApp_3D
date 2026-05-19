@@ -160,36 +160,47 @@ public class GameManager : MonoBehaviour {
 		ballScript = newBall.GetComponent<Ball>();
 	}
 	
-	//when the court is triggered, check who hit the ball last and based on that either lose or win a point
+	//resolve a point using tennis rules: ball position determines court side (in-bounds) or which hitter fouled (out / net).
 	public void CourtTriggered(bool net){
+		if(ballScript == null) return;
+		bool playerHit = ballScript.GetLastHit();
+
 		if(net){
-			if(ballScript.GetLastHit()){
-				LosePoint();
-			}
-			else{
-				WinPoint();
-			}
+			if(playerHit) LosePoint();
+			else          WinPoint();
+			return;
+		}
+
+		Vector3 pos = ballScript.transform.position;
+		bool inX = pos.x > -4.95f && pos.x < 4.95f;
+		bool inZ = pos.z > -3.35f && pos.z < 3.75f;
+		bool inBounds = inX && inZ;
+
+		if(inBounds){
+			if(pos.z > 0f) WinPoint();   //bounced on opponent's half → player wins
+			else           LosePoint();  //bounced on player's half → player loses
 		}
 		else{
-			if(ballScript.GetLastHit()){
-				WinPoint();
-			}
-			else{
-				LosePoint();
-			}
+			if(playerHit) LosePoint();   //player hit it out
+			else          WinPoint();    //opponent hit it out
 		}
 	}
-	
+
 	//with a fire ball, always win a point (and shake the camera for a nice effect)
 	public void FireBall(){
 		WinPoint();
 
 		StartCoroutine(cameraMovement.Shake(0.2f, 1.2f));
 	}
-	
-	//lose point when the ball doesn't make it over the net
+
+	//out of bounds resolution (called by Ball.Out): the hitter loses.
 	public void Out(){
-		LosePoint();
+		if(ballScript != null && !ballScript.GetLastHit()){
+			WinPoint();   //opponent hit it out → player wins
+		}
+		else{
+			LosePoint(); //player hit it out (or unknown) → player loses
+		}
 	}
 	
 	//add a point to the opponent score
