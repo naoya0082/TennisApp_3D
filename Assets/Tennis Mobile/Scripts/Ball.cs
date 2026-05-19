@@ -28,6 +28,7 @@ public class Ball : MonoBehaviour {
 	int groundBounceCount;
 	bool pointResolved;
 	bool firstBounceInBounds;
+	int lastBounceFrame = -1;
 
     void Start(){
 		flames.SetActive(false);
@@ -70,6 +71,11 @@ public class Ball : MonoBehaviour {
 		}
 
 		if(inactive || pointResolved) return;
+
+		//Multiple ground colliders (court floor + lines + service zones) can fire OnCollisionEnter
+		//in the same physics frame for one physical bounce. Count them as one.
+		if(Time.frameCount == lastBounceFrame) return;
+		lastBounceFrame = Time.frameCount;
 
 		groundBounceCount++;
 		Vector3 pos = transform.position;
