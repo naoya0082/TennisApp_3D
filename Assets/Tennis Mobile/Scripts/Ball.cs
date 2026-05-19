@@ -25,7 +25,9 @@ public class Ball : MonoBehaviour {
 
 	BallTrajectoryModifier trajectoryMod;
 
+	int groundBounceCount;
 	bool pointResolved;
+	bool firstBounceInBounds;
 
     void Start(){
 		flames.SetActive(false);
@@ -69,16 +71,23 @@ public class Ball : MonoBehaviour {
 
 		if(inactive || pointResolved) return;
 
+		groundBounceCount++;
 		Vector3 pos = transform.position;
 		bool inBounds = pos.x > -4.95f && pos.x < 4.95f && pos.z > -3.35f && pos.z < 3.75f;
 
-		pointResolved = true;
-		if(inBounds){
+		if(groundBounceCount == 1){
+			firstBounceInBounds = inBounds;
+			if(!inBounds){
+				pointResolved = true;
+				Out();
+			}
+			//in-bounds: leave the point unresolved so the receiver still has a chance to return
+		}
+		else if(firstBounceInBounds){
+			//2nd ground bounce after a valid in-court 1st bounce → receiver failed to return.
+			pointResolved = true;
 			GameManager mgr = GameObject.FindObjectOfType<GameManager>();
 			if(mgr != null) mgr.CourtTriggered(false);
-		}
-		else{
-			Out();
 		}
 	}
 	
@@ -86,11 +95,18 @@ public class Ball : MonoBehaviour {
 	public void SetLastHit(bool player){
 		this.playerHit = player;
 		pointResolved = false;
+		groundBounceCount = 0;
+		firstBounceInBounds = false;
 	}
-	
+
 	//retrieve the last hit info
 	public bool GetLastHit(){
 		return this.playerHit;
+	}
+
+	//whether the ball has had a valid in-court ground bounce since the last hit; used by GameManager.CourtTriggered
+	public bool FirstBounceInBounds(){
+		return firstBounceInBounds;
 	}
 	
 	//show the effect and destroy ball

@@ -160,7 +160,10 @@ public class GameManager : MonoBehaviour {
 		ballScript = newBall.GetComponent<Ball>();
 	}
 	
-	//resolve a point using tennis rules: ball position determines court side (in-bounds) or which hitter fouled (out / net).
+	//resolve a point using tennis rules. Net hit = hitter loses. Otherwise the outcome depends on whether
+	//the ball had a valid first ground bounce inside the court:
+	//  - first bounce in-bounds already happened → the receiver failed to return → hitter wins
+	//  - no valid in-court bounce yet (ball flew straight into an out-of-bounds trigger) → hitter loses
 	public void CourtTriggered(bool net){
 		if(ballScript == null) return;
 		bool playerHit = ballScript.GetLastHit();
@@ -171,18 +174,13 @@ public class GameManager : MonoBehaviour {
 			return;
 		}
 
-		Vector3 pos = ballScript.transform.position;
-		bool inX = pos.x > -4.95f && pos.x < 4.95f;
-		bool inZ = pos.z > -3.35f && pos.z < 3.75f;
-		bool inBounds = inX && inZ;
-
-		if(inBounds){
-			if(pos.z > 0f) WinPoint();   //bounced on opponent's half → player wins
-			else           LosePoint();  //bounced on player's half → player loses
+		if(ballScript.FirstBounceInBounds()){
+			if(playerHit) WinPoint();
+			else          LosePoint();
 		}
 		else{
-			if(playerHit) LosePoint();   //player hit it out
-			else          WinPoint();    //opponent hit it out
+			if(playerHit) LosePoint();
+			else          WinPoint();
 		}
 	}
 
