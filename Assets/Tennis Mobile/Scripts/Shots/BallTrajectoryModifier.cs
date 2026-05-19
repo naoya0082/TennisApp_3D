@@ -43,6 +43,13 @@ namespace TennisApp.Shots {
         }
 
         public void NotifyGroundHit() {
+            if (currentType == ShotType.DropShot && !bounced) {
+                Vector3 v = rb.velocity;
+                v.x *= 0.15f;
+                v.z *= 0.15f;
+                v.y *= 0.6f;
+                rb.velocity = v;
+            }
             bounced = true;
             if (currentType != ShotType.TwistServe) {
                 Deactivate();
