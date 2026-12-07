@@ -15,9 +15,9 @@ namespace TennisApp.UI {
 
         static Font LoadBuiltinFont() {
             //Unity renamed the built-in font from "Arial.ttf" (≤2021) to "LegacyRuntime.ttf" (2022+).
-            Font f = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            if (f == null) f = LoadBuiltinFont();
-            return f;
+            //On 2022+/6 requesting "Arial.ttf" throws, so try the new name first and fall back.
+            try { return Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); }
+            catch { return Resources.GetBuiltinResource<Font>("Arial.ttf"); }
         }
 
         void Awake() {

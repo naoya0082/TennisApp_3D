@@ -183,7 +183,7 @@ public class Opponent : MonoBehaviour {
 		float horizSpeed = horizDist / Mathf.Max(0.0001f, flightTime);
 		Vector3 horizDir = horizDelta.sqrMagnitude > 0.0001f ? horizDelta.normalized : Vector3.forward;
 
-		rb.velocity = horizDir * horizSpeed + Vector3.up * vy;
+		rb.linearVelocity = horizDir * horizSpeed + Vector3.up * vy;
 	}
 	
 	//make sure we don't hit twice at the same time

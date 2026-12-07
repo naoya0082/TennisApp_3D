@@ -71,7 +71,7 @@ public class AcquireChanController : MonoBehaviour
 		}
 
 		// input
-		Vector3 vel = m_RigidBody.velocity;
+		Vector3 vel = m_RigidBody.linearVelocity;
 		float h = Input.GetAxis( "Horizontal" );
 		float v = Input.GetAxis( "Vertical" );
 		bool isMove = ((0 != h) || (0 != v));
@@ -90,7 +90,7 @@ public class AcquireChanController : MonoBehaviour
 		if( 0 != h ) vel.x = (inputDir.x * m_MoveSpeed);
 		if( 0 != v ) vel.z = (inputDir.z * m_MoveSpeed);
 
-		m_RigidBody.velocity = vel;
+		m_RigidBody.linearVelocity = vel;
 
 		if( isMove )
 		{

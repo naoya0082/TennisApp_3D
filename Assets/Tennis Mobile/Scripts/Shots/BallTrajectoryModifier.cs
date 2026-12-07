@@ -44,11 +44,11 @@ namespace TennisApp.Shots {
 
         public void NotifyGroundHit() {
             if (currentType == ShotType.DropShot && !bounced) {
-                Vector3 v = rb.velocity;
+                Vector3 v = rb.linearVelocity;
                 v.x *= 0.15f;
                 v.z *= 0.15f;
                 v.y *= 0.6f;
-                rb.velocity = v;
+                rb.linearVelocity = v;
             }
             bounced = true;
             if (currentType != ShotType.TwistServe) {
@@ -70,7 +70,7 @@ namespace TennisApp.Shots {
                     break;
 
                 case ShotType.BoomerangSnake: {
-                    Vector3 vel = rb.velocity;
+                    Vector3 vel = rb.linearVelocity;
                     float speed = vel.magnitude;
                     if (speed < 0.1f) { Deactivate(); break; }
 
@@ -86,7 +86,7 @@ namespace TennisApp.Shots {
                         BOOMERANG_OMEGA_DEG * Mathf.Deg2Rad * Time.fixedDeltaTime,
                         0f
                     );
-                    rb.velocity = new Vector3(rotated.x, vel.y, rotated.z);
+                    rb.linearVelocity = new Vector3(rotated.x, vel.y, rotated.z);
 
                     if (elapsed > 1.8f || bounced) Deactivate();
                     break;
@@ -94,9 +94,9 @@ namespace TennisApp.Shots {
 
                 case ShotType.Hammer:
                     if (!hammerApplied) {
-                        Vector3 v = rb.velocity;
+                        Vector3 v = rb.linearVelocity;
                         v.y *= 0.4f;
-                        rb.velocity = v;
+                        rb.linearVelocity = v;
                         hammerApplied = true;
                     }
                     if (bounced || elapsed > 1.5f) Deactivate();

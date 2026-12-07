@@ -277,7 +277,7 @@ public class Player : MonoBehaviour {
 			recognizer.Sample(new Vector2(currentPos.x, currentPos.y), Time.time);
 
 			if(ball != null){
-				startVelocity = ball.GetComponent<Rigidbody>().velocity;
+				startVelocity = ball.GetComponent<Rigidbody>().linearVelocity;
 
 				ball.GetComponent<Rigidbody>().isKinematic = true;
 			}
@@ -304,7 +304,7 @@ public class Player : MonoBehaviour {
 				
 		if(lastFillAmount < 0){
 			ball.GetComponent<Rigidbody>().isKinematic = false;
-			ball.GetComponent<Rigidbody>().velocity = startVelocity;
+			ball.GetComponent<Rigidbody>().linearVelocity = startVelocity;
 		}
 	}
 	
@@ -397,7 +397,11 @@ public class Player : MonoBehaviour {
 
 		//check if this is the serve, or if we're just hitting the ball during the game and set the ball velocity
 		if(!isServe){
-			rb.velocity = direction * effForce + Vector3.up * effUp;
+			//un-kinematic the ball BEFORE setting velocity: Unity 6 (PhysX 5) ignores velocity
+			//assignments on a kinematic body, which left the ball dead in the air on every return.
+			rb.isKinematic = false;
+
+			rb.linearVelocity = direction * effForce + Vector3.up * effUp;
 
 			if(isSpecial){
 				ballScript.ApplySpecial(resolved, random);
@@ -416,8 +420,6 @@ public class Player : MonoBehaviour {
 			return;
 		}
 
-		rb.isKinematic = false;
-
 		canShoot = false;
 
 		StartCoroutine(cameraMovement.Shake(sp.shakeDur, sp.shakeAmp));
@@ -434,8 +436,11 @@ public class Player : MonoBehaviour {
 		ShotParams sp = ShotDatabase.Get(serveType);
 		bool isSpecial = serveType != ShotType.Normal;
 
+		//un-kinematic before setting velocity (see Hit): Unity 6 ignores velocity on a kinematic body.
+		rb.isKinematic = false;
+
 		float barForce = force * 0.8f + (force * lastFillAmount * 0.3f);
-		rb.velocity = direction * barForce * sp.forceMul + Vector3.up * upForce * sp.upForceMul;
+		rb.linearVelocity = direction * barForce * sp.forceMul + Vector3.up * upForce * sp.upForceMul;
 
 		Ball ballScript = rb.GetComponent<Ball>();
 		if(isSpecial && ballScript != null){
@@ -452,8 +457,6 @@ public class Player : MonoBehaviour {
 
 		randomPitch.Set();
 		hitAudio.Play();
-
-		rb.isKinematic = false;
 
 		StartCoroutine(cameraMovement.Shake(sp.shakeDur, sp.shakeAmp));
 	}
