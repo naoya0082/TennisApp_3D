@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using UnityEngine;
+using TennisApp.Rules;
+using TennisApp.UI;
 
 //color scheme consisting of a floor, background and court color
 [System.Serializable]
@@ -16,7 +18,17 @@ public class GameManager : MonoBehaviour {
     
 	public string winScene = "Dance scene";
 	public bool playerServeOnly;
-	public int pointsToWin = 3;
+
+	[Header("Tennis rules")]
+	//games needed to win a set (6 = standard; the set needs a 2-game lead or a tie-break at 6-6)
+	public int gamesPerSet = 6;
+	//sets needed to win the match (1 = one-set match, 2 = best of three)
+	public int setsToWin = 1;
+	//advantage scoring at deuce (off = no-ad / deciding point)
+	public bool advantageScoring = true;
+	//play a tie-break at games-all
+	public bool tiebreakAtGamesAll = true;
+	public int tiebreakPoints = 7;
 	public Animator transition;
 	public Animator cameraZoom;
 	public GameObject canvas;
@@ -73,13 +85,14 @@ public class GameManager : MonoBehaviour {
 	//haptic feedback setting can be found in the settings menu in game
 	bool useHapticFeedback;
 	
-	int playerPoints;
-	int opponentPoints;
+	TennisMatchScore score;
+	TennisScoreHUD scoreHud;
+	bool secondServe;
+	float playerSpawnOffsetX;
 	
 	Ball ballScript;
 	
 	bool resetting;
-	bool playerServe;
 
 	[HideInInspector]
 	public int bonusDiamonds;
@@ -104,8 +117,19 @@ public class GameManager : MonoBehaviour {
 		
 		SetColorScheme();
 
-		if (activeScene != "Menu")
+		score = new TennisMatchScore(gamesPerSet, setsToWin, advantageScoring, tiebreakAtGamesAll, tiebreakPoints, Side.Player);
+
+		if(player != null && spawnPos != null)
+			playerSpawnOffsetX = spawnPos.position.x - player.transform.position.x;
+
+		if (activeScene != "Menu"){
+			if(!bonus){
+				scoreHud = TennisScoreHUD.Create();
+				scoreHud.Refresh(score, secondServe);
+				PlaceForServe(true);
+			}
 			player.SetBar(true);
+		}
 
 		SetAudio(false);
 
@@ -135,94 +159,191 @@ public class GameManager : MonoBehaviour {
 		MatchInfo info = matchInfo.AddComponent<MatchInfo>();
 		
 		info.won = wonMatch;
-		info.scoreText = playerPoints + " - " + opponentPoints;
+		info.scoreText = score.SetsSummary(false);
 		
 		DontDestroyOnLoad(matchInfo);
 		
 		SceneManager.LoadScene(winScene);
 	}
 	
-	//create and assign a new ball
-	public void Serve(){
-		GameObject newBall = Instantiate(ball, spawnPos.position, ball.transform.rotation);
+	//which service court the next serve goes to (from the server's point of view)
+	public bool ServeToDeuceCourt { get { return score == null || score.DeuceCourt; } }
 
-        if (player.force >= 10 && player.force < 12)		player.upForce = 6;
-		else if (player.force >= 12 && player.force < 14)	player.upForce = 5;
-		else if (player.force >= 14 && player.force < 16)	player.upForce = 4;
-		else if (player.force >= 16 && player.force < 18)	player.upForce = 3;
-		else if (player.force >= 18 && player.force < 20)	player.upForce = 2;
-		else if (player.force >= 20 && player.force < 22)	player.upForce = 1;
-		else if (player.force >= 22)						player.upForce = 0;
+	//create and assign a new ball for the server
+	public void Serve(bool byPlayer = true){
+		DestroyBall();
+
+		Vector3 pos;
+		if(byPlayer || opponent == null){
+			pos = spawnPos.position;
+			pos.x = player.transform.position.x + playerSpawnOffsetX;
+		}
+		else{
+			pos = opponent.ServeStartPosition();
+		}
+
+		GameObject newBall = Instantiate(ball, pos, ball.transform.rotation);
 
 		player.ball = newBall.transform;
-		opponent.ball = newBall.transform;
+		if(opponent != null)
+			opponent.ball = newBall.transform;
 		
 		ballScript = newBall.GetComponent<Ball>();
-	}
-	
-	//resolve a point using tennis rules. Net hit = hitter loses. Otherwise the outcome depends on whether
-	//the ball had a valid first ground bounce inside the court:
-	//  - first bounce in-bounds already happened → the receiver failed to return → hitter wins
-	//  - no valid in-court bounce yet (ball flew straight into an out-of-bounds trigger) → hitter loses
-	public void CourtTriggered(bool net){
-		if(ballScript == null) return;
-		bool playerHit = ballScript.GetLastHit();
-		Debug.Log($"[CT] net={net} firstIn={ballScript.FirstBounceInBounds()} playerHit={playerHit} pos={ballScript.transform.position}");
 
-		if(net){
-			if(playerHit) LosePoint();
-			else          WinPoint();
+		if(scoreHud != null)
+			scoreHud.SetBoardVisible(true);
+	}
+
+	void DestroyBall(){
+		if(ballScript != null)
+			Destroy(ballScript.gameObject);
+		ballScript = null;
+	}
+
+	//Called by the ball when its flight is decided (see Ball.Resolve).
+	public void OnBallCall(Ball ball, BallCall call, bool playerWins){
+		//ignore balls from a previous point
+		if(ball != ballScript || resetting)
+			return;
+
+		LogCall("call=" + call + " playerWins=" + playerWins + (score != null ? " score(before)=" + score.GameCall() : ""));
+
+		if(bonus){
+			if(playerWins) WinPoint(call.ToString().ToUpper());
+			else           LosePoint(call.ToString().ToUpper());
 			return;
 		}
 
-		if(ballScript.FirstBounceInBounds()){
-			if(playerHit) WinPoint();
-			else          LosePoint();
-		}
-		else{
-			if(playerHit) LosePoint();
-			else          WinPoint();
+		switch(call){
+			case BallCall.Fault:
+				StartCoroutine(HandleFault());
+				break;
+			case BallCall.Let:
+				StartCoroutine(HandleLet());
+				break;
+			case BallCall.FireBall:
+				StartCoroutine(cameraMovement.Shake(0.2f, 1.2f));
+				WinPoint("FIRE BALL!");
+				break;
+			case BallCall.Out:
+				if(playerWins) WinPoint("OUT"); else LosePoint("OUT");
+				break;
+			case BallCall.Net:
+				if(playerWins) WinPoint("NET"); else LosePoint("NET");
+				break;
+			default:
+				//clean winner / receiver didn't get to it
+				bool ace = ball.IsServe();
+				string label = ace ? (score.Server == Side.Player ? "ACE!" : "ACE") : (playerWins ? "WINNER!" : "");
+				if(playerWins) WinPoint(label); else LosePoint(label);
+				break;
 		}
 	}
 
-	//with a fire ball, always win a point (and shake the camera for a nice effect)
+	[System.Diagnostics.Conditional("UNITY_EDITOR")]
+	static void LogCall(string msg){
+		Debug.Log("[Rules] " + msg);
+	}
+
+	//kept for compatibility: a fire ball always wins the point
 	public void FireBall(){
-		WinPoint();
-
-		StartCoroutine(cameraMovement.Shake(0.2f, 1.2f));
+		if(ballScript != null) OnBallCall(ballScript, BallCall.FireBall, true);
+	}
+	
+	//point to the opponent
+	void LosePoint(string call){
+		if(!resetting)
+			StartCoroutine(CheckAndReset(false, call));
+	}
+	
+	//point to the player
+	void WinPoint(string call){
+		if (!resetting)
+			StartCoroutine(CheckAndReset(true, call));
 	}
 
-	//out of bounds resolution (called by Ball.Out): the hitter loses.
-	public void Out(){
-		if(ballScript != null && !ballScript.GetLastHit()){
-			WinPoint();   //opponent hit it out → player wins
+	//first fault → second serve; second fault → double fault, point to the receiver
+	IEnumerator HandleFault(){
+		resetting = true;
+
+		if(secondServe){
+			resetting = false;
+			if(score.Server == Side.Player) LosePoint("DOUBLE FAULT");
+			else                            WinPoint("DOUBLE FAULT");
+			yield break;
+		}
+
+		secondServe = true;
+		if(scoreHud != null){
+			scoreHud.Call("FAULT", "SECOND SERVE", new Color(1f, 0.55f, 0.2f));
+			scoreHud.Refresh(score, secondServe);
+		}
+		visitors.Disbelief();
+		PlaceForServe(false);
+
+		yield return new WaitForSeconds(1.6f);
+
+		resetting = false;
+		StartNextServe(false);
+	}
+
+	//let: the serve is replayed, the fault count stays the same
+	IEnumerator HandleLet(){
+		resetting = true;
+		if(scoreHud != null)
+			scoreHud.Call("LET", secondServe ? "SECOND SERVE" : "FIRST SERVE", new Color(0.5f, 0.85f, 1f));
+		PlaceForServe(false);
+
+		yield return new WaitForSeconds(1.6f);
+
+		resetting = false;
+		StartNextServe(false);
+	}
+
+	//send both players to where they belong for the next serve (server diagonally opposite the receiver's box);
+	//snap = put them there right away
+	void PlaceForServe(bool snap){
+		if(score == null || player == null) return;
+		bool deuce = score.DeuceCourt;
+
+		float playerX = score.Server == Side.Player
+			? TennisCourt.ServerSignX(Side.Player, deuce) * 1.0f
+			: TennisCourt.BoxSignX(Side.Player, deuce) * 2.6f;
+		Vector3 pp = player.transform.position;
+		pp.x = playerX;
+		if(snap) player.PlaceAt(pp);
+		else     player.SetTarget(pp);
+
+		if(opponent != null){
+			float oppX = score.Server == Side.Opponent
+				? TennisCourt.ServerSignX(Side.Opponent, deuce) * 1.0f
+				: TennisCourt.BoxSignX(Side.Opponent, deuce) * 2.6f;
+			Vector3 op = opponent.transform.position;
+			op.x = oppX;
+			if(snap) opponent.transform.position = op;
+			opponent.SetTarget(op);
+		}
+	}
+
+	//serve the next ball (first serve after a point, second serve / replay after a fault or let)
+	void StartNextServe(bool countdown){
+		DestroyBall();
+		player.ball = null;
+		if(opponent != null) opponent.ball = null;
+
+		PlaceForServe(true);
+		if(scoreHud != null) scoreHud.Refresh(score, secondServe);
+
+		if(playerServeOnly || score.Server == Side.Player || opponent == null){
+			player.SetBar(true);
 		}
 		else{
-			LosePoint(); //player hit it out (or unknown) → player loses
+			StartCoroutine(OpponentServe(countdown));
 		}
-	}
-	
-	//add a point to the opponent score
-	void LosePoint(){
-		opponentPoints++;
-		
-		if(!resetting)
-			StartCoroutine(CheckAndReset(false));
-	}
-	
-	//add a point to the player score
-	void WinPoint(){
-		playerPoints++;
-
-		if (playerPoints > pointsToWin)
-			playerPoints = pointsToWin;
-
-		if (!resetting)
-			StartCoroutine(CheckAndReset(true));
 	}
 	
 	//handles full scoring, zooming, confetti, and reset mechanism
-	IEnumerator CheckAndReset(bool wonPoint){
+	IEnumerator CheckAndReset(bool wonPoint, string call){
 		resetting = true;
 		
 		if(bonus){
@@ -230,20 +351,28 @@ public class GameManager : MonoBehaviour {
 			
 			yield break;
 		}
+
+		Side winner = wonPoint ? Side.Player : Side.Opponent;
+		PointOutcome outcome = score.AwardPoint(winner);
+		secondServe = false;
 		
-		Vector3 playerPos = player.transform.position;
-		playerPos.x = 0;
-		player.SetTarget(playerPos);
 		player.rangeCircle.SetBool("Show", false);
 		
-		Vector3 opponentPos = opponent.transform.position;
-		opponentPos.x = 0;
-		opponent.SetTarget(opponentPos);
+		//walk to the positions for the next serve while the score is shown
+		PlaceForServe(false);
 		
 		player.ComboDone(null);
 		
 		if(ballScript != null && !ballScript.inactive)
 			ballScript.inactive = true;
+
+		//umpire: the reason first (OUT / NET / DOUBLE FAULT...), then the score
+		string scoreCall = ScoreCall(outcome);
+		if(scoreHud != null){
+			Color c = wonPoint ? new Color(0.45f, 1f, 0.5f) : new Color(1f, 0.45f, 0.4f);
+			if(string.IsNullOrEmpty(call)) scoreHud.Call(scoreCall, null, c, 1.4f);
+			else                           scoreHud.Call(call, scoreCall, c, 1.4f);
+		}
 		
 		yield return new WaitForSeconds(0.75f);
 		
@@ -271,26 +400,29 @@ public class GameManager : MonoBehaviour {
 		
 		yield return new WaitForSeconds(1f/6f);
 		
-		opponentPointsLabel.text = "" + opponentPoints;
-		playerPointsLabel.text = "" + playerPoints;
+		UpdateScoreLabels();
 		
 		GameObject.FindObjectOfType<PowerupBallSpawner>().RandomSpawn();
 		
 		yield return new WaitForSeconds(0.25f);
 		
-		if(playerPoints >= pointsToWin){
-			StartCoroutine(Done(true));
+		if(outcome.matchWon){
+			StartCoroutine(Done(outcome.winner == Side.Player));
+			yield break;
 		}
-		else if(opponentPoints >= pointsToWin){
-			StartCoroutine(Done(false));
-		}
-		else if(playerPoints == pointsToWin - 1 || opponentPoints == pointsToWin - 1){
+		
+		if(score.IsMatchPoint(Side.Player) || score.IsMatchPoint(Side.Opponent)){
 			yield return new WaitForSeconds(0.5f);
 			
 			matchPoint.SetTrigger("Show");
 			matchPointAudio.Play();
 			
 			yield return new WaitForSeconds(0.5f);
+		}
+		else if(outcome.gameWon && scoreHud != null){
+			yield return new WaitForSeconds(0.4f);
+			scoreHud.Call(outcome.tiebreakStarted ? "TIE-BREAK" : "GAMES " + score.Games(Side.Player) + "-" + score.Games(Side.Opponent),
+				(score.Server == Side.Player ? "YOUR" : "CPU") + " SERVE", Color.white, 1.0f);
 		}
 		
 		yield return new WaitForSeconds(1f);
@@ -299,24 +431,28 @@ public class GameManager : MonoBehaviour {
 			conf.SetActive(false);
 		}
 		
-		if(!playerServeOnly){
-			if(playerServe){
-				player.SetBar(true);
-				
-			}
-			else{
-				StartCoroutine(OpponentServe());
-			}
-		
-			playerServe = !playerServe;
-		}
-		else{
-			player.SetBar(true);
-		}
-		
-		yield return new WaitForSeconds(1f);
-		
+		//stale balls are filtered in OnBallCall, so the next serve can be judged straight away
 		resetting = false;
+		StartNextServe(true);
+	}
+
+	//the score part of the umpire call after a point
+	string ScoreCall(PointOutcome o){
+		if(o.matchWon) return "GAME, SET & MATCH " + TennisMatchScore.Name(o.winner);
+		if(o.setWon)   return "GAME & SET " + TennisMatchScore.Name(o.winner);
+		if(o.gameWon)  return "GAME " + TennisMatchScore.Name(o.winner);
+		return score.GameCall();
+	}
+
+	//big stadium score: current points (0/15/30/40/AD or tie-break count)
+	void UpdateScoreLabels(){
+		opponentPointsLabel.text = score.PointText(Side.Opponent);
+		playerPointsLabel.text = score.PointText(Side.Player);
+
+		if(scoreHud != null){
+			scoreHud.SetBoardVisible(true);
+			scoreHud.Refresh(score, secondServe);
+		}
 	}
 	
 	//after the bonus is done, show the popup, wait, and load the game scene
@@ -346,11 +482,15 @@ public class GameManager : MonoBehaviour {
       
     }
 	
-	//opponent serves first hit
-	IEnumerator OpponentServe(){
-		countDown.SetTrigger("Countdown");
-		
-		yield return new WaitForSeconds(3f);
+	//opponent serves (with a countdown before a first serve)
+	IEnumerator OpponentServe(bool countdown){
+		if(countdown){
+			countDown.SetTrigger("Countdown");
+			yield return new WaitForSeconds(3f);
+		}
+		else{
+			yield return new WaitForSeconds(0.8f);
+		}
 		
 		StartCoroutine(opponent.JustHit());
 		
@@ -358,8 +498,8 @@ public class GameManager : MonoBehaviour {
 		
 		yield return new WaitForSeconds(0.28f);
 		
-		Serve();
-		opponent.HitBall(true, opponentSpawnPos);
+		Serve(false);
+		opponent.ServeBall(score.DeuceCourt, secondServe);
 	}
 	
 	//pause the game by freezing everything

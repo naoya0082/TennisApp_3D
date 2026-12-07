@@ -5,6 +5,7 @@ using UnityEngine;
 using TennisApp.Shots;
 using TennisApp.Effects;
 using TennisApp.UI;
+using TennisApp.Rules;
 
 public class Player : MonoBehaviour {
 	
@@ -69,6 +70,34 @@ public class Player : MonoBehaviour {
 	public float maxDragTime;
 	public float dragDistance;
 	public float swipeSensitivity;
+
+	[Header("Serve (tennis rules)")]
+	//horizontal serve speed at an empty / full power bar (scaled by force / 14)
+	public float serveSpeedMin = 13f;
+	public float serveSpeedMax = 21f;
+	//random landing error (std dev, metres) at an empty / almost full power bar; a perfect bar (>95%) is accurate
+	public float serveScatterMin = 0.12f;
+	public float serveScatterMax = 0.55f;
+	public float servePerfectScatter = 0.06f;
+	//aim point inside the service box: 0 = net, 1 = service line
+	public float serveAimDepth = 0.78f;
+	//how far (metres) a sideways swipe moves the aim; swipe too far sideways and the serve goes wide
+	public float serveSwipeToX = 1.0f;
+
+	[Header("Rally shots (tennis rules)")]
+	//how far sideways the racket reaches; balls further away (e.g. going out wide) can't be played
+	public float reachX = 1.8f;
+	//landing distance past the net for a well-timed shot (the singles half court is ~7m deep)
+	public float rallyDepthMin = 4.2f;
+	public float rallyDepthMax = 5.9f;
+	//hitting the ball further than this in front of you (z distance) pushes the shot long...
+	public float rallySweetSpot = 2.2f;
+	//...by this many metres per metre too early: very early hits go out
+	public float earlyHitDepthPenalty = 1.3f;
+	//how far sideways a swipe may aim; past the singles sideline (4.9) the shot is out
+	public float rallyMaxAimX = 5.6f;
+	public float dropShotDepthMin = 1.2f;
+	public float dropShotDepthMax = 2.2f;
 	
 	bool showBar;
 	
@@ -180,6 +209,11 @@ public class Player : MonoBehaviour {
 		//check if we can shoot
 		if(rangeCircle.GetBool("Show"))
 			Shoot();
+
+#if UNITY_EDITOR
+		if(DebugAutoPlay)
+			AutoPlay();
+#endif
     }
 	
 	//look at opponent
@@ -187,11 +221,18 @@ public class Player : MonoBehaviour {
 		head.LookAt(lookAt.position);
 	}
 	
-	//check if we can hit the ball
+	//check if we can hit the ball (tennis rules: not your own shot, and a serve must bounce first)
 	void CheckBallRange(){
-		float zDistance = ball == null ? 0 : Mathf.Abs(transform.position.z - ball.position.z);
-		
-		if(showBar || zDistance < ballRange && !ball.GetComponent<Ball>().inactive){
+		bool hittable = false;
+
+		if(!showBar && ball != null){
+			Ball ballScript = ball.GetComponent<Ball>();
+			float zDistance = Mathf.Abs(transform.position.z - ball.position.z);
+			float xDistance = Mathf.Abs(transform.position.x - ball.position.x);
+			hittable = zDistance < ballRange && xDistance <= reachX && ballScript != null && ballScript.CanBeHitBy(true);
+		}
+
+		if(showBar || hittable){
 			CanHitBall();
 		}
 		else if(rangeCircle.GetBool("Show")){
@@ -346,7 +387,7 @@ public class Player : MonoBehaviour {
 			hitAudio.Play();
 		}
 		else{
-			manager.Serve();
+			manager.Serve(true);
 			cameraMovement.Zoom(false);
 
 			showBar = false;
@@ -376,24 +417,25 @@ public class Player : MonoBehaviour {
 		//use the swipe to check the ball direction
 		float difference = currentPos.x - startPos.x;
 		float xPos = swipeSensitivity * -difference;
-		xPos = Mathf.Clamp(xPos, -moveRange, moveRange);
+		xPos = Mathf.Clamp(xPos, -rallyMaxAimX, rallyMaxAimX);
 
 		Vector3 random = new Vector3(xPos, 0, opponent.position.z);
 
 		Rigidbody rb = ball.GetComponent<Rigidbody>();
 		Ball ballScript = ball.GetComponent<Ball>();
 
-		ballScript.SetLastHit(true);
+		//for a serve the ball is marked (and the receiver told where to go) when it's actually struck, in ServeAnim
+		Vector3 landing = random;
+		if(!isServe){
+			landing = RallyLanding(xPos, resolved);
+			ballScript.SetLastHit(true);
+			opponent.GetComponent<Opponent>().SetTarget(PredictCrossing(ball.position, landing, opponent.position));
+			arrowHolder.LookAt(landing);
+		}
 
-		Vector3 direction = (random - transform.position).normalized;
-
-		opponent.GetComponent<Opponent>().SetTarget(random);
-
-		arrowHolder.LookAt(random);
 		playerArrow.SetTrigger("Show");
 
 		float effForce = force * sp.forceMul;
-		float effUp = upForce * sp.upForceMul;
 
 		//check if this is the serve, or if we're just hitting the ball during the game and set the ball velocity
 		if(!isServe){
@@ -401,10 +443,11 @@ public class Player : MonoBehaviour {
 			//assignments on a kinematic body, which left the ball dead in the air on every return.
 			rb.isKinematic = false;
 
-			rb.linearVelocity = direction * effForce + Vector3.up * effUp;
+			//aim the ball at the landing spot (pace = force), lifting it until it clears the net
+			rb.linearVelocity = RallyVelocity(rb.position, landing, effForce);
 
 			if(isSpecial){
-				ballScript.ApplySpecial(resolved, random);
+				ballScript.ApplySpecial(resolved, landing);
 				StartCoroutine(HitStop.Run(sp.hitStopSec));
 			}
 
@@ -412,7 +455,13 @@ public class Player : MonoBehaviour {
 			hud.SetReady(tension >= 1f);
 		}
 		else{
-			StartCoroutine(ServeAnim(rb, direction, lastFillAmount > 0.8f, resolved, random));
+			//serve: aim into the diagonal service box; a sideways swipe moves the aim towards the lines
+			bool deuce = manager.ServeToDeuceCourt;
+			Vector3 aim = TennisCourt.ServiceBoxPoint(Side.Opponent, deuce, serveAimDepth, 0.5f);
+			aim.x += swipeSensitivity * -difference * serveSwipeToX;
+			arrowHolder.LookAt(aim);
+
+			StartCoroutine(ServeAnim(rb, deuce, aim, lastFillAmount > 0.8f, resolved));
 
 			canShoot = false;
 			StartCoroutine(DisableShooting());
@@ -428,25 +477,42 @@ public class Player : MonoBehaviour {
 	}
 	
 	//serve animation showing the popup text and screenshake
-	IEnumerator ServeAnim(Rigidbody rb, Vector3 direction, bool powerShot, ShotType serveType, Vector3 target){
+	IEnumerator ServeAnim(Rigidbody rb, bool deuce, Vector3 aim, bool powerShot, ShotType serveType){
 		anim.SetTrigger(powerShot || serveType != ShotType.Normal ? "Power serve" : "Serve");
 
 		yield return new WaitForSeconds(0.28f);
 
+		if(rb == null) yield break;
+
 		ShotParams sp = ShotDatabase.Get(serveType);
 		bool isSpecial = serveType != ShotType.Normal;
 
+		//power bar → pace; more pace = less control, unless the bar was stopped at the top (perfect)
+		float fill = Mathf.Clamp01(lastFillAmount);
+		float scatter = fill > 0.95f ? servePerfectScatter : Mathf.Lerp(serveScatterMin, serveScatterMax, fill);
+		Vector3 landing = aim + new Vector3(Gaussian() * scatter * 0.8f, 0f, Gaussian() * scatter);
+		landing.y = 0.19f; //ball centre height when it touches the court
+
+		float speed = Mathf.Lerp(serveSpeedMin, serveSpeedMax, fill) * (force / 14f) * sp.forceMul;
+		float g = Mathf.Abs(Physics.gravity.y);
+
 		//un-kinematic before setting velocity (see Hit): Unity 6 ignores velocity on a kinematic body.
 		rb.isKinematic = false;
-
-		float barForce = force * 0.8f + (force * lastFillAmount * 0.3f);
-		rb.linearVelocity = direction * barForce * sp.forceMul + Vector3.up * upForce * sp.upForceMul;
+		rb.linearVelocity = Ballistics.VelocityForLanding(rb.position, landing, speed, g);
 
 		Ball ballScript = rb.GetComponent<Ball>();
-		if(isSpecial && ballScript != null){
-			ballScript.ApplySpecial(serveType, target);
-			StartCoroutine(HitStop.Run(sp.hitStopSec));
+		if(ballScript != null){
+			ballScript.SetServe(true, deuce);
+
+			if(isSpecial){
+				ballScript.ApplySpecial(serveType, landing);
+				StartCoroutine(HitStop.Run(sp.hitStopSec));
+			}
 		}
+
+		//the receiver runs to where the ball will cross their baseline area
+		Opponent opp = opponent.GetComponent<Opponent>();
+		opp.SetTarget(PredictCrossing(rb.position, landing, opponent.position));
 
 		encouragingTexts.ShowText(lastFillAmount);
 
@@ -459,6 +525,45 @@ public class Player : MonoBehaviour {
 		hitAudio.Play();
 
 		StartCoroutine(cameraMovement.Shake(sp.shakeDur, sp.shakeAmp));
+	}
+
+	//Where a rally shot lands: a timed hit goes deep into the opponent's court; hitting the ball
+	//far in front of you (too early) sends it long, and a wide swipe can put it past the sideline.
+	Vector3 RallyLanding(float aimX, ShotType type){
+		float depth;
+		if(type == ShotType.DropShot){
+			depth = Random.Range(dropShotDepthMin, dropShotDepthMax);
+		}
+		else{
+			depth = Random.Range(rallyDepthMin, rallyDepthMax);
+			float contactGap = ball == null ? 0f : Mathf.Abs(transform.position.z - ball.position.z);
+			if(contactGap > rallySweetSpot)
+				depth += (contactGap - rallySweetSpot) * earlyHitDepthPenalty;
+		}
+		return new Vector3(aimX, 0.19f, TennisCourt.NetZ - depth);
+	}
+
+	static Vector3 RallyVelocity(Vector3 from, Vector3 landing, float speed){
+		float g = Mathf.Abs(Physics.gravity.y);
+		Vector3 v = Ballistics.VelocityForLanding(from, landing, speed, g);
+		for(int i = 0; i < 8 && Ballistics.HeightAtNet(from, v, g) < TennisCourt.NetHeight + 0.35f; i++){
+			speed *= 0.9f;
+			v = Ballistics.VelocityForLanding(from, landing, speed, g);
+		}
+		return v;
+	}
+
+	//x where a ball travelling from `from` through `through` (ground) passes the receiver's z
+	static Vector3 PredictCrossing(Vector3 from, Vector3 through, Vector3 receiver){
+		float dz = through.z - from.z;
+		float x = Mathf.Abs(dz) < 0.001f ? through.x : from.x + (through.x - from.x) * (receiver.z - from.z) / dz;
+		return new Vector3(x, receiver.y, receiver.z);
+	}
+
+	static float Gaussian(){
+		float u1 = 1f - Random.value;
+		float u2 = Random.value;
+		return Mathf.Sqrt(-2f * Mathf.Log(u1)) * Mathf.Cos(2f * Mathf.PI * u2);
 	}
 	
 	//stop shooting for .7 seconds
@@ -482,6 +587,50 @@ public class Player : MonoBehaviour {
 	public void SetTarget(Vector3 pos){
 		this.target = pos;
 	}
+
+	//put the player on a spot right away (serve / return position between points)
+	public void PlaceAt(Vector3 pos){
+		transform.position = pos;
+		this.target = pos;
+	}
+
+#if UNITY_EDITOR
+	//Editor-only bot that serves and returns on its own, to exercise the rules (Tools/Tennis/Auto Play).
+	//kept in SessionState so it survives the domain reload when entering play mode
+	public static bool DebugAutoPlay {
+		get { return UnityEditor.SessionState.GetBool("Tennis.AutoPlay", false); }
+		set { UnityEditor.SessionState.SetBool("Tennis.AutoPlay", value); }
+	}
+	float autoServeAt = -1f;
+	float autoHitDistance = 2f;
+
+	void AutoPlay(){
+		if(showBar){
+			if(autoServeAt < 0f) autoServeAt = Time.time + Random.Range(0.4f, 1.4f);
+			if(Time.time < autoServeAt || !shoot) return;
+			autoServeAt = -1f;
+			lastFillAmount = indicatorFill.fillAmount;
+			AutoSwipe(Random.Range(-30f, 30f));
+			return;
+		}
+
+		if(ball == null || !shoot || !rangeCircle.GetBool("Show")) return;
+		float zDistance = Mathf.Abs(transform.position.z - ball.position.z);
+		if(zDistance > autoHitDistance) return;
+
+		lastFillAmount = -1f;
+		AutoSwipe(Random.Range(-35f, 35f));
+		autoHitDistance = Random.Range(0.3f, ballRange);
+	}
+
+	void AutoSwipe(float dx){
+		startPos = Vector3.zero;
+		startTime = Time.time;
+		recognizer.Reset();
+		Hit(new Vector3(dx, dragDistance, 0f));
+		canShoot = false;
+	}
+#endif
 	
 	//enable or disable the power bar
 	public void SetBar(bool active){

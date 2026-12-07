@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 namespace TennisApp.Shots {
     [RequireComponent(typeof(Rigidbody))]
@@ -93,12 +93,9 @@ namespace TennisApp.Shots {
                 }
 
                 case ShotType.Hammer:
-                    if (!hammerApplied) {
-                        Vector3 v = rb.linearVelocity;
-                        v.y *= 0.4f;
-                        rb.linearVelocity = v;
-                        hammerApplied = true;
-                    }
+                    //The hit already solves a flat, fast trajectory that lands in the court
+                    //(Player.RallyVelocity); flattening it further here made it bounce on the hitter's side.
+                    hammerApplied = true;
                     if (bounced || elapsed > 1.5f) Deactivate();
                     break;
 
